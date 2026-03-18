@@ -35,6 +35,10 @@ def classify_intent(message: str) -> Dict[str, Any]:
         )
         
         content = response.choices[0].message.content
+        # Robust parsing: handle potential markdown wrapping if response_format fails or for older models
+        if content.startswith("```json"):
+            content = content.replace("```json", "", 1).replace("```", "", 1).strip()
+        
         return json.loads(content)
     except Exception as e:
         print(f"Error in classify_intent: {e}")
@@ -47,7 +51,7 @@ def route_and_respond(message: str, intent_info: Dict[str, Any]) -> str:
     intent = intent_info.get("intent", "unclear")
     confidence = intent_info.get("confidence", 0.0)
     
-    # Apply confidence threshold (optional but recommended in requirements)
+    # Requirement 4: Handle 'unclear' intent or low confidence
     if intent == "unclear" or confidence < 0.7:
         return (
             "I'm not exactly sure how to help with that. Are you asking for help with "
@@ -57,7 +61,7 @@ def route_and_respond(message: str, intent_info: Dict[str, Any]) -> str:
     system_prompt = SYSTEM_PROMPTS.get(intent)
     if not system_prompt:
         return (
-            "I'm sorry, I don't have a specialized persona for that. "
+            f"I'm sorry, I don't have a specialized persona for '{intent}'. "
             "I can help with coding, data, writing, or career advice. Could you clarify your request?"
         )
 
@@ -89,15 +93,33 @@ def log_route(user_message: str, intent_info: Dict[str, Any], final_response: st
 
 def process_message(message: str) -> str:
     """
-    Full pipeline: classify, route, respond, and log.
+    Full pipeline: check for manual override, classify, route, respond, and log.
     """
-    intent_info = classify_intent(message)
+    # Manual Override Detection
+    lower_msg = message.lower().strip()
+    intent_info = None
+    
+    for label in SYSTEM_PROMPTS.keys():
+        if lower_msg.startswith(f"@{label}"):
+            intent_info = {"intent": label, "confidence": 1.0}
+            # Strip the prefix from the message for the expert LLM call
+            message = message[len(f"@{label}"):].strip()
+            break
+    
+    if not intent_info:
+        intent_info = classify_intent(message)
+    
     response = route_and_respond(message, intent_info)
     log_route(message, intent_info, response)
     return response
 
 if __name__ == "__main__":
-    # For quick manual testing or runner script
-    test_msg = "how do i sort a list in python?"
-    print(f"User: {test_msg}")
-    print(f"Assistant: {process_message(test_msg)}")
+    # For quick manual testing
+    test_msgs = [
+        "how do i sort a list in python?",
+        "@code how do i sort a list in python?",
+        "hey"
+    ]
+    for m in test_msgs:
+        print(f"\nUser: {m}")
+        print(f"Assistant: {process_message(m)}")
